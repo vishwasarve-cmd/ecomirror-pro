@@ -1,15 +1,566 @@
-<!DOCTYPE html>
-<html>
+<!doctype html>
+<html lang="en">
 <head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>BDA-025 MapReduce Lab</title>
 <style>
-body { background: red; }
+/* Lab bench look: cool paper, ink, teal for data flow, amber for the shuffle. Works offline: system fonts only. */
+:root{
+  --bg:#F3F5F7; --panel:#FFFFFF; --panel2:#E9EEF2; --ink:#15202B; --text:#3B4856; --muted:#5F7183; --line:#D3DBE2;
+  --accent:#1F6F68; --accent-soft:#D3EAE7; --amber:#B86E0C; --amber-soft:#FBE7C6; --bad:#B42318; --bad-soft:#FDE8E7;
+  --mono:ui-monospace,"SFMono-Regular",Menlo,Consolas,"Liberation Mono",monospace;
+  --sans:system-ui,-apple-system,"Segoe UI",Roboto,"Noto Sans",Arial,sans-serif;
+  color-scheme:light;
+}
+@media (prefers-color-scheme: dark){
+  :root:not([data-theme="light"]){
+    --bg:#0F171F; --panel:#16212C; --panel2:#1E2C39; --ink:#E9EEF2; --text:#C4D1DB; --muted:#93A6B6; --line:#2B3B4A;
+    --accent:#5FB8AE; --accent-soft:#183A35; --amber:#F0A23B; --amber-soft:#3A2B12; --bad:#F97066; --bad-soft:#3A1715;
+    color-scheme:dark;
+  }
+}
+:root[data-theme="dark"]{
+  --bg:#0F171F; --panel:#16212C; --panel2:#1E2C39; --ink:#E9EEF2; --text:#C4D1DB; --muted:#93A6B6; --line:#2B3B4A;
+  --accent:#5FB8AE; --accent-soft:#183A35; --amber:#F0A23B; --amber-soft:#3A2B12; --bad:#F97066; --bad-soft:#3A1715;
+  color-scheme:dark;
+}
+*{box-sizing:border-box}
+body{margin:0; background:var(--bg); color:var(--text); font:15px/1.5 var(--sans);}
+.wrap{max-width:1180px; margin:0 auto; padding-block:24px 64px; padding-left:max(16px,env(safe-area-inset-left,0px)); padding-right:max(16px,env(safe-area-inset-right,0px)); display:flex; flex-direction:column; gap:20px;}
+header{display:flex; flex-wrap:wrap; justify-content:space-between; align-items:flex-end; gap:12px;}
+h1{margin:0; font-size:28px; line-height:1.15; color:var(--ink); text-wrap:balance;}
+h2{margin:0; font-size:18px; color:var(--ink);}
+h3{margin:0; font-size:15px; color:var(--ink);}
+.sub{margin:4px 0 0; color:var(--muted); max-width:70ch;}
+.tag{font:600 12px/1 var(--sans); letter-spacing:.08em; text-transform:uppercase; color:var(--accent);}
+.panel{background:var(--panel); border:1px solid var(--line); border-radius:12px; padding:18px; display:flex; flex-direction:column; gap:14px; min-width:0;}
+.row{display:flex; flex-wrap:wrap; gap:12px; align-items:center;}
+.grid2{display:grid; grid-template-columns:repeat(auto-fit,minmax(320px,1fr)); gap:20px;}
+.grid2 > *{min-width:0}
+label.f{display:flex; flex-direction:column; gap:4px; font-size:13px; color:var(--muted);}
+input[type=number],select,input[type=search]{font:14px var(--sans); color:var(--ink); background:var(--panel); border:1px solid var(--line); border-radius:8px; padding:7px 9px; min-width:0;}
+input[type=number]{width:92px}
+button{font:600 14px var(--sans); border-radius:8px; padding:9px 16px; border:1px solid var(--line); background:var(--panel2); color:var(--ink); cursor:pointer;}
+button.primary{background:var(--accent); border-color:var(--accent); color:var(--panel);}
+button:disabled{opacity:.5; cursor:not-allowed}
+button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid var(--amber); outline-offset:2px;}
+.chk{display:flex; align-items:center; gap:6px; font-size:14px; color:var(--ink);}
+.note{font-size:13px; color:var(--muted); margin:0;}
+.banner{border-radius:8px; padding:8px 12px; font-size:13px; margin:0;}
+.banner.warn{background:var(--amber-soft); color:var(--ink);}
+.banner.ok{background:var(--accent-soft); color:var(--ink);}
+.banner.err{background:var(--bad-soft); color:var(--ink);}
+.stats{display:grid; grid-template-columns:repeat(auto-fit,minmax(130px,1fr)); gap:10px;}
+.stat{background:var(--panel2); border-radius:8px; padding:10px 12px;}
+.stat b{display:block; font-size:20px; color:var(--ink); font-variant-numeric:tabular-nums;}
+.stat span{font-size:12px; color:var(--muted);}
+/* pipeline */
+.pipe{display:flex; gap:8px; overflow-x:auto; padding-bottom:4px;}
+.stage{flex:1 0 132px; background:var(--panel2); border-radius:10px; padding:10px 12px; border-top:4px solid var(--line); transition:border-color .3s, background .3s;}
+.stage.on{border-top-color:var(--accent); background:var(--accent-soft);}
+.stage.shuf.on{border-top-color:var(--amber); background:var(--amber-soft);}
+.stage .n{font:700 18px var(--sans); color:var(--ink); font-variant-numeric:tabular-nums;}
+.stage .t{font:600 13px var(--sans); color:var(--ink);}
+.stage .d{font-size:12px; color:var(--muted);}
+.arrow{align-self:center; color:var(--muted); flex:0 0 auto;}
+.bars{display:flex; flex-direction:column; gap:6px;}
+.bar{display:grid; grid-template-columns:minmax(0,170px) 1fr 110px; gap:8px; align-items:center; font-size:13px;}
+.bar .track{background:var(--panel2); border-radius:4px; height:14px; overflow:hidden;}
+.bar .fill{background:var(--amber); height:100%;}
+.bar .v{text-align:right; font-variant-numeric:tabular-nums; color:var(--ink);}
+.tblwrap{overflow-x:auto; max-height:420px; overflow-y:auto; border:1px solid var(--line); border-radius:8px;}
+table{border-collapse:collapse; width:100%; font-size:13px;}
+th,td{padding:6px 10px; text-align:left; border-bottom:1px solid var(--line); white-space:nowrap;}
+th{position:sticky; top:0; background:var(--panel2); color:var(--ink); font-weight:600;}
+td.num,th.num{text-align:right; font-variant-numeric:tabular-nums;}
+pre{margin:0; font:12.5px/1.55 var(--mono); background:var(--panel2); color:var(--ink); border-radius:8px; padding:12px; overflow-x:auto; max-height:300px;}
+.tabs{display:flex; flex-wrap:wrap; gap:6px;}
+.tabs button{padding:6px 10px; font-size:13px; font-weight:500;}
+.tabs button[aria-pressed="true"]{background:var(--accent); color:var(--panel); border-color:var(--accent);}
+svg text{fill:var(--text); font-family:var(--sans);}
+.chart{width:100%; height:auto; display:block;}
+.legend{font-size:12px; color:var(--muted);}
+.hidden{display:none !important;}
+@media (prefers-reduced-motion: reduce){ .stage{transition:none} }
 </style>
 </head>
 <body>
-<h1>Hello</h1>
+<div class="wrap">
+
+<header>
+  <div>
+    <p class="tag">CS5402 · BDA-025 · SDG 2 Zero Hunger · SDG 13 Climate Action</p>
+    <h1>District crop yield MapReduce lab</h1>
+    <p class="sub">Runs the three BDA-025 jobs in your browser: clean, aggregate with a combiner and partitioner, and rank the least stable districts. It shows what each MapReduce stage does to the records. It runs the same logic as the Hadoop kit, on one machine, for learning and checking.</p>
+  </div>
+</header>
+
+<section class="panel" aria-labelledby="h-data">
+  <h2 id="h-data">1. Load the data</h2>
+  <div class="row">
+    <label class="f">Crop Production in India CSV (State_Name, District_Name, Crop_Year, Season, Crop, Area, Production)
+      <input id="file" type="file" accept=".csv,text/csv">
+    </label>
+    <button id="btnSample" type="button">Use the synthetic sample</button>
+  </div>
+  <p id="dataMsg" class="banner warn">No data loaded. Choose the real CSV, or use the synthetic sample to practise.</p>
+  <div id="dataStats" class="stats hidden"></div>
+</section>
+
+<section class="panel" aria-labelledby="h-set">
+  <h2 id="h-set">2. Configure and run the jobs</h2>
+  <div class="row">
+    <label class="f">Map tasks (input splits)<input id="splits" type="number" min="1" max="32" value="4"></label>
+    <label class="f">Reduce tasks<input id="reducers" type="number" min="1" max="16" value="4"></label>
+    <label class="f">Partitioner
+      <select id="partitioner">
+        <option value="hash">Hash of state (KeyFieldBasedPartitioner -k1,1)</option>
+        <option value="region">Region of state (RegionPartitioner.java)</option>
+      </select>
+    </label>
+    <label class="f">Minimum years for ranking<input id="minYears" type="number" min="1" max="50" value="10"></label>
+    <label class="f">Top N per crop and season<input id="topN" type="number" min="1" max="50" value="10"></label>
+  </div>
+  <div class="row">
+    <label class="chk"><input id="combiner" type="checkbox" checked> Use the combiner</label>
+    <label class="chk"><input id="animate" type="checkbox" checked> Animate the stages</label>
+    <button id="btnRun" class="primary" type="button" disabled>Run Jobs 1–3</button>
+    <button id="btnCompare" type="button" disabled>Compare combiner on and off</button>
+  </div>
+  <p id="runMsg" class="note">Load data to enable the run.</p>
+</section>
+
+<section class="panel" aria-labelledby="h-pipe">
+  <h2 id="h-pipe">3. What happened in each stage</h2>
+  <div class="pipe" id="pipe">
+    <div class="stage" data-s="input"><div class="t">Input</div><div class="n" id="s-input">–</div><div class="d">CSV records</div></div><div class="arrow">→</div>
+    <div class="stage" data-s="clean"><div class="t">Job 1 · clean</div><div class="n" id="s-clean">–</div><div class="d">valid records, yield computed</div></div><div class="arrow">→</div>
+    <div class="stage" data-s="map"><div class="t">Job 2 · map</div><div class="n" id="s-map">–</div><div class="d">map output records</div></div><div class="arrow">→</div>
+    <div class="stage" data-s="combine"><div class="t">Combine</div><div class="n" id="s-combine">–</div><div class="d">records after combiner</div></div><div class="arrow">→</div>
+    <div class="stage shuf" data-s="shuffle"><div class="t">Partition + shuffle</div><div class="n" id="s-shuffle">–</div><div class="d">bytes sent to reducers</div></div><div class="arrow">→</div>
+    <div class="stage" data-s="reduce"><div class="t">Reduce</div><div class="n" id="s-reduce">–</div><div class="d">district × crop × season groups</div></div><div class="arrow">→</div>
+    <div class="stage" data-s="rank"><div class="t">Job 3 · rank</div><div class="n" id="s-rank">–</div><div class="d">ranked rows</div></div>
+  </div>
+  <div class="grid2">
+    <div class="panel" style="padding:14px">
+      <h3>Reducer load (records each reducer receives)</h3>
+      <div id="loadBars" class="bars"><p class="note">Run the jobs to see how the partitioner spreads the keys.</p></div>
+      <p id="skewNote" class="note"></p>
+    </div>
+    <div class="panel" style="padding:14px">
+      <h3>Job counters and timings</h3>
+      <div id="counters"><p class="note">Run the jobs to see the counters.</p></div>
+    </div>
+  </div>
+</section>
+
+<section class="panel" aria-labelledby="h-peek">
+  <h2 id="h-peek">4. Look at the records at each stage</h2>
+  <div class="tabs" id="peekTabs" role="group" aria-label="Choose a stage"></div>
+  <p id="peekNote" class="note"></p>
+  <pre id="peek">Run the jobs first.</pre>
+</section>
+
+<section class="panel" aria-labelledby="h-res">
+  <h2 id="h-res">5. Results</h2>
+  <div class="row">
+    <label class="f">Crop and season<select id="cropSel" disabled></select></label>
+    <button id="dlAgg" type="button" disabled>Download agg.tsv</button>
+    <button id="dlRank" type="button" disabled>Download rank.tsv</button>
+    <button id="dlClean" type="button" disabled>Download clean.tsv</button>
+  </div>
+  <div class="grid2">
+    <div><h3 id="c1title">Top districts by mean yield</h3><div id="chart1"><p class="note">No results yet.</p></div></div>
+    <div><h3 id="c2title">Yield level against stability</h3><div id="chart2"><p class="note">No results yet.</p></div>
+      <p class="legend">One dot per district with enough years. Dashed lines are the medians. Upper left: low and unstable yields, the districts to watch.</p></div>
+  </div>
+  <h3 id="rankTitle">Least stable districts</h3>
+  <div class="tblwrap" id="rankTbl"><p class="note" style="padding:10px">No results yet.</p></div>
+  <div class="row"><h3>All aggregates (Job 2 output)</h3><input id="search" type="search" placeholder="Filter by state, district or crop" aria-label="Filter aggregates" disabled></div>
+  <div class="tblwrap" id="aggTbl"><p class="note" style="padding:10px">No results yet.</p></div>
+</section>
+
+<section class="panel" aria-labelledby="h-cmp">
+  <h2 id="h-cmp">6. Combiner experiment</h2>
+  <p class="note">Runs Job 2 twice on the same data and compares the counters that Hadoop reports. Copy the table into Chapter 6 of the report.</p>
+  <div class="tblwrap" id="cmpTbl" style="max-height:none"><p class="note" style="padding:10px">Press “Compare combiner on and off”.</p></div>
+</section>
+
+<p class="note">The browser runs the same logic as the kit’s Python scripts: coconut excluded, area &gt; 0, population standard deviation, CV = SD ÷ mean. Timings here measure one browser, not a cluster; use the Hadoop kit for the benchmark in the report.</p>
+</div>
+
+<script>
+"use strict";
+// ---------- state ----------
+const $ = id => document.getElementById(id);
+let RAW = null;          // array of string arrays (incl. header lines)
+let DATA_NAME = "";
+let RESULT = null;       // last run
+const EXCLUDE = new Set(["COCONUT"]);
+const REGION = (() => {
+  const m = new Map();
+  [["PUNJAB","HARYANA","UTTAR PRADESH","UTTARAKHAND","HIMACHAL PRADESH","JAMMU AND KASHMIR","RAJASTHAN","CHANDIGARH"],
+   ["TAMIL NADU","KERALA","KARNATAKA","ANDHRA PRADESH","TELANGANA","PUDUCHERRY"],
+   ["WEST BENGAL","ODISHA","BIHAR","JHARKHAND","ASSAM","TRIPURA","MEGHALAYA","MANIPUR","MIZORAM","NAGALAND","ARUNACHAL PRADESH","SIKKIM"],
+   ["GUJARAT","MAHARASHTRA","GOA","MADHYA PRADESH","CHHATTISGARH"]].forEach((list,i)=>list.forEach(s=>m.set(s,i)));
+  return m;
+})();
+const fmt = n => Number(n).toLocaleString("en-IN");
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+const esc = s => String(s).replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+
+// ---------- CSV ----------
+function parseCSV(text){
+  const rows = []; let row = [], f = "", q = false;
+  for (let i = 0; i < text.length; i++){
+    const c = text[i];
+    if (q){
+      if (c === '"'){ if (text[i+1] === '"'){ f += '"'; i++; } else q = false; }
+      else f += c;
+    } else if (c === '"') q = true;
+    else if (c === ',') { row.push(f); f = ""; }
+    else if (c === '\n' || c === '\r'){
+      if (c === '\r' && text[i+1] === '\n') i++;
+      row.push(f); rows.push(row); row = []; f = "";
+    } else f += c;
+  }
+  if (f !== "" || row.length) { row.push(f); rows.push(row); }
+  return rows.filter(r => !(r.length === 1 && r[0] === ""));
+}
+
+// ---------- synthetic sample (same design as tools/make_sample_data.py) ----------
+function mulberry32(a){ return function(){ a |= 0; a = a + 0x6D2B79F5 | 0; let t = Math.imul(a ^ a >>> 15, 1 | a); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
+function makeSample(){
+  const rnd = mulberry32(25), U = (a,b) => a + (b-a)*rnd();
+  const gauss = () => { let u = 0, v = 0; while (u === 0) u = rnd(); v = rnd(); return Math.sqrt(-2*Math.log(u))*Math.cos(2*Math.PI*v); };
+  const STATES = {"Punjab":["Ludhiana","Amritsar","Patiala","Bathinda","Sangrur"],"Tamil Nadu":["Thanjavur","Madurai","Salem","Coimbatore","Tiruvarur"],
+    "Maharashtra":["Pune","Nashik","Solapur","Nagpur","Latur","Beed"],"Odisha":["Cuttack","Puri","Ganjam","Balasore","Kalahandi"],
+    "Rajasthan":["Jaipur","Bikaner","Barmer","Kota","Alwar"],"West Bengal":["Bardhaman","Nadia","Hooghly","Murshidabad"]};
+  const CROPS = [["Rice","Kharif     ",2.6,.18],["Wheat","Rabi       ",3.0,.12],["Maize","Kharif     ",2.4,.25],["Bajra","Kharif     ",1.1,.35],
+    ["Gram","Rabi       ",0.9,.30],["Sugarcane","Whole Year ",70,.10],["Coconut ","Whole Year ",9000,.10]];
+  const rows = [["State_Name","District_Name","Crop_Year","Season","Crop","Area","Production"]];
+  for (const [st, ds] of Object.entries(STATES)) for (const d of ds){
+    const skill = U(.7,1.3);
+    for (const [crop, season, base, vol] of CROPS){
+      if (rnd() < .25) continue;
+      const dvol = vol*U(.5,1.8), area0 = U(500,60000);
+      for (let y = 1997; y <= 2014; y++){
+        let area = Math.round(area0*U(.8,1.2)); const yld = Math.max(base*skill*(1 + dvol*gauss()), .05);
+        let prod = String(Math.round(area*yld)); const r = rnd();
+        if (r < .02) prod = ""; else if (r < .03) area = 0;
+        rows.push([st, d, String(y), season, crop, String(area), prod]);
+      }
+    }
+  }
+  return rows;
+}
+
+// ---------- data loading ----------
+function setData(rows, name, synthetic){
+  RAW = rows; DATA_NAME = name;
+  const body = rows.filter(r => r.length === 7 && r[0].trim() !== "State_Name");
+  const yrs = body.map(r => +r[2]).filter(Number.isFinite);
+  const uniq = i => new Set(body.map(r => r[i].trim().toUpperCase())).size;
+  $("dataStats").innerHTML = [
+    [fmt(rows.length), "lines incl. header"], [yrs.length ? Math.min(...yrs) + "–" + Math.max(...yrs) : "–", "years"],
+    [fmt(uniq(0)), "states"], [fmt(new Set(body.map(r => r[0].trim().toUpperCase()+"|"+r[1].trim().toUpperCase())).size), "districts"],
+    [fmt(uniq(4)), "crops"], [fmt(uniq(3)), "seasons"]
+  ].map(([b,s]) => `<div class="stat"><b>${b}</b><span>${s}</span></div>`).join("");
+  $("dataStats").classList.remove("hidden");
+  const m = $("dataMsg");
+  m.className = "banner " + (synthetic ? "warn" : "ok");
+  m.textContent = synthetic ? `Synthetic practice data loaded (${fmt(rows.length - 1)} records). Never report its numbers.`
+                            : `Loaded ${name}: ${fmt(rows.length)} lines.`;
+  const hdr = rows[0] && rows[0].map(c => c.trim()).join(",");
+  if (!synthetic && hdr !== "State_Name,District_Name,Crop_Year,Season,Crop,Area,Production"){
+    m.className = "banner err";
+    m.textContent = `Header differs from the expected columns: ${hdr}. Records that do not have 7 columns in this order will be dropped.`;
+  }
+  $("btnRun").disabled = false; $("btnCompare").disabled = false;
+  $("runMsg").textContent = "Ready. Press Run.";
+}
+$("file").addEventListener("change", e => {
+  const f = e.target.files[0]; if (!f) return;
+  $("dataMsg").className = "banner warn"; $("dataMsg").textContent = "Reading " + f.name + "…";
+  const rd = new FileReader();
+  rd.onload = () => { try { setData(parseCSV(rd.result), f.name, false); } catch (err) { $("dataMsg").className = "banner err"; $("dataMsg").textContent = "Could not read the file: " + err.message; } };
+  rd.onerror = () => { $("dataMsg").className = "banner err"; $("dataMsg").textContent = "Could not read the file."; };
+  rd.readAsText(f);
+});
+$("btnSample").addEventListener("click", () => setData(makeSample(), "synthetic sample", true));
+
+// ---------- Job 1: clean ----------
+function job1(rows){
+  const out = [], c = {input:rows.length, header_or_bad_width:0, excluded_crop:0, missing_value:0, zero_area:0};
+  for (const row of rows){
+    if (row.length !== 7 || row[0].trim() === "State_Name"){ c.header_or_bad_width++; continue; }
+    const [state, district, year, season, crop, areaS, prodS] = row.map(x => x.trim());
+    if (EXCLUDE.has(crop.toUpperCase())){ c.excluded_crop++; continue; }
+    if (areaS === "" || prodS === "" || isNaN(+areaS) || isNaN(+prodS)){ c.missing_value++; continue; }
+    const area = +areaS, prod = +prodS;
+    if (area <= 0 || prod < 0){ c.zero_area++; continue; }
+    // yield rounded to 4 decimals, exactly as Job 1 writes it to HDFS ("%.4f") before Job 2 reads it
+    out.push([state.toUpperCase(), district.toUpperCase(), crop.toUpperCase(), season.toUpperCase(), year, area, prod, +(prod/area).toFixed(4)]);
+  }
+  c.output = out.length;
+  return {out, c};
+}
+
+// ---------- Job 2: map, combine, partition, shuffle, reduce ----------
+function javaHash(s){ let h = 0; for (let i = 0; i < s.length; i++) h = (Math.imul(31, h) + s.charCodeAt(i)) | 0; return h; }
+function partitionOf(state, R, mode){
+  if (mode === "region"){ const r = REGION.has(state) ? REGION.get(state) : (javaHash(state) & 0x7fffffff) % 4; return r % R; }
+  return (javaHash(state) & 0x7fffffff) % R;
+}
+const keyOf = rec => rec[0] + "\t" + rec[1];
+const line = rec => `${rec[0]}\t${rec[1]}\t${rec[2]}\t${rec[3]}\t${rec[4]}\t${rec[5]}\t${rec[6]}`;
+const enc = new TextEncoder();
+function combineList(recs){   // recs sorted or not; returns one record per key
+  const m = new Map();
+  for (const r of recs){
+    const k = keyOf(r), a = m.get(k);
+    if (!a) m.set(k, r.slice());
+    else { a[2] += r[2]; a[3] += r[3]; a[4] += r[4]; a[5] = Math.min(a[5], r[5]); a[6] = Math.max(a[6], r[6]); }
+  }
+  return [...m.values()];
+}
+function job2(clean, opt){
+  const S = Math.max(1, Math.min(opt.splits, clean.length || 1)), R = opt.reducers;
+  const size = Math.ceil(clean.length / S), splitOut = [];
+  let mapOut = 0, combOut = 0;
+  const parts = Array.from({length:R}, () => []);
+  let peekMap = [], peekComb = [];
+  for (let s = 0; s < S; s++){
+    const chunk = clean.slice(s*size, (s+1)*size);
+    const mapped = chunk.map(([st, d, cr, se, , , , y]) => [st, `${d}|${cr}|${se}`, y, y*y, 1, y, y]);
+    mapOut += mapped.length;
+    if (s === 0) peekMap = mapped.slice(0, 12);
+    const emitted = opt.combiner ? combineList(mapped) : mapped;
+    if (opt.combiner){ combOut += emitted.length; if (s === 0) peekComb = emitted.slice(0, 12); }
+    for (const r of emitted) parts[partitionOf(r[0], R, opt.partitioner)].push(r);
+    splitOut.push(chunk.length);
+  }
+  let shuffleBytes = 0, shuffleRecs = 0;
+  const loads = parts.map(p => p.length);
+  for (const p of parts){ for (const r of p) shuffleBytes += enc.encode(line(r)).length + 1; shuffleRecs += p.length; }
+  // sort each partition by key (the shuffle's merge-sort), then reduce groups
+  const out = [], reducerOut = [];
+  let peekReduceIn = [];
+  parts.forEach((p, i) => {
+    p.sort((a, b) => { const ka = keyOf(a), kb = keyOf(b); return ka < kb ? -1 : ka > kb ? 1 : 0; });
+    if (i === 0) peekReduceIn = p.slice(0, 12);
+    let cur = null, acc = null; const res = [];
+    const emit = (k, a) => { const [st, rest] = k.split("\t"); const [s1, sq, n, lo, hi] = a; const mean = s1/n;
+      const sd = Math.sqrt(Math.max(sq/n - mean*mean, 0)); const cv = mean ? sd/mean : 0; res.push({state:st, key:rest, n, mean, sd, cv, lo, hi}); };
+    for (const r of p){
+      const k = keyOf(r), v = [r[2], r[3], r[4], r[5], r[6]];
+      if (k !== cur){ if (cur !== null) emit(cur, acc); cur = k; acc = v; }
+      else acc = [acc[0]+v[0], acc[1]+v[1], acc[2]+v[2], Math.min(acc[3], v[3]), Math.max(acc[4], v[4])];
+    }
+    if (cur !== null) emit(cur, acc);
+    reducerOut.push(res.length); out.push(...res);
+  });
+  return {out, splitOut, mapOut, combOut: opt.combiner ? combOut : null, shuffleBytes, shuffleRecs, loads, reducerOut, peekMap, peekComb, peekReduceIn, S, R};
+}
+
+// ---------- Job 3: rank ----------
+function job3(agg, minYears, top){
+  const groups = new Map();
+  for (const a of agg){
+    if (a.n < minYears || !(a.mean > 0)) continue;
+    const [district, crop, season] = a.key.split("|"), g = crop + "|" + season;
+    if (!groups.has(g)) groups.set(g, []);
+    groups.get(g).push({cv:+a.cv.toFixed(3), state:a.state, district, mean:+a.mean.toFixed(3), n:a.n});
+  }
+  const out = [];
+  for (const g of [...groups.keys()].sort()){
+    const list = groups.get(g).sort((x, y) => y.cv - x.cv || (y.state > x.state ? 1 : y.state < x.state ? -1 : 0) || (y.district > x.district ? 1 : -1)).slice(0, top);
+    list.forEach((r, i) => out.push({group:g, rank:i+1, ...r}));
+  }
+  return out;
+}
+
+// ---------- run ----------
+const opts = () => ({splits:+$("splits").value || 1, reducers:Math.max(1, +$("reducers").value || 1), partitioner:$("partitioner").value,
+  combiner:$("combiner").checked, minYears:+$("minYears").value || 1, top:+$("topN").value || 10});
+async function light(stage, value){
+  document.querySelectorAll(".stage").forEach(el => el.classList.toggle("on", el.dataset.s === stage));
+  if (value !== undefined) $("s-" + stage).textContent = value;
+  if ($("animate").checked) await sleep(350);
+}
+async function run(){
+  if (!RAW) return;
+  $("btnRun").disabled = true; $("btnCompare").disabled = true; $("runMsg").textContent = "Running…";
+  document.querySelectorAll(".stage .n").forEach(n => n.textContent = "–");
+  const o = opts(), T = {};
+  try{
+    await light("input", fmt(RAW.length));
+    let t = performance.now(); const j1 = job1(RAW); T.job1 = performance.now() - t;
+    await light("clean", fmt(j1.out.length));
+    t = performance.now(); const j2 = job2(j1.out, o); T.job2 = performance.now() - t;
+    await light("map", fmt(j2.mapOut));
+    await light("combine", o.combiner ? fmt(j2.combOut) : "off");
+    await light("shuffle", fmt(j2.shuffleBytes));
+    await light("reduce", fmt(j2.out.length));
+    t = performance.now(); const j3 = job3(j2.out, o.minYears, o.top); T.job3 = performance.now() - t;
+    await light("rank", fmt(j3.length));
+    document.querySelectorAll(".stage").forEach(el => el.classList.add("on"));
+    RESULT = {j1, j2, j3, o, T};
+    window.BDA025_RESULT = RESULT;
+    renderAll();
+    $("runMsg").textContent = `Done: ${j2.S} map tasks, ${j2.R} reduce tasks, combiner ${o.combiner ? "on" : "off"}, ${o.partitioner} partitioner. Jobs took ${(T.job1+T.job2+T.job3).toFixed(0)} ms in this browser.`;
+  } catch (err){
+    $("runMsg").textContent = "The run failed: " + err.message;
+  }
+  $("btnRun").disabled = false; $("btnCompare").disabled = false;
+}
+$("btnRun").addEventListener("click", run);
+
+// ---------- render ----------
+function renderAll(){ renderLoads(); renderCounters(); renderPeekTabs(); renderCropSelect(); renderAggTable(""); enableDownloads(); }
+function renderLoads(){
+  const {loads, reducerOut, R} = RESULT.j2, max = Math.max(1, ...loads), total = loads.reduce((a,b) => a+b, 0);
+  $("loadBars").innerHTML = loads.map((v, i) => `<div class="bar"><span>Reducer ${i} (part-r-${String(i).padStart(5,"0")})</span>
+    <div class="track"><div class="fill" style="width:${(v/max*100).toFixed(1)}%"></div></div><span class="v">${fmt(v)} in · ${fmt(reducerOut[i])} out</span></div>`).join("");
+  const mean = total / R, worst = Math.max(...loads);
+  const empty = loads.filter(v => v === 0).length;
+  $("skewNote").textContent = `Busiest reducer gets ${(worst / (mean || 1)).toFixed(2)}× the average load` + (empty ? `; ${empty} reducer(s) get nothing, because there are fewer partition groups than reducers.` : ".");
+}
+function renderCounters(){
+  const {j1, j2, o, T} = RESULT, c = j1.c;
+  const rows = [["Map input records (Job 1)", c.input], ["Skipped: header or wrong column count", c.header_or_bad_width], ["Skipped: excluded crop (coconut)", c.excluded_crop],
+    ["Skipped: missing area or production", c.missing_value], ["Skipped: zero area", c.zero_area], ["Map output records (Job 1)", c.output],
+    ["Map output records (Job 2)", j2.mapOut], ["Combine output records", o.combiner ? j2.combOut : "combiner off"], ["Reduce shuffle bytes", j2.shuffleBytes],
+    ["Reduce output records", j2.out.length], ["Time in browser: Jobs 1 / 2 / 3", `${T.job1.toFixed(0)} / ${T.job2.toFixed(0)} / ${T.job3.toFixed(0)} ms`]];
+  $("counters").innerHTML = `<div class="tblwrap" style="max-height:none"><table><tbody>${rows.map(([k,v]) => `<tr><td>${k}</td><td class="num">${typeof v === "number" ? fmt(v) : v}</td></tr>`).join("")}</tbody></table></div>`;
+}
+const STAGES = [
+  ["raw", "Input CSV", "The first lines exactly as read from the file."],
+  ["clean", "Job 1 output", "STATE · DISTRICT · CROP · SEASON · YEAR · AREA · PRODUCTION · YIELD (t/ha)."],
+  ["map", "Job 2 map output (split 0)", "STATE · DISTRICT|CROP|SEASON · sum · sum of squares · n · min · max. One record per input row."],
+  ["comb", "Combiner output (split 0)", "The same format, but one record per key within this split: fewer records cross the network."],
+  ["redin", "Reducer 0 input, sorted", "After partitioning and the shuffle's sort, all records with one key sit together."],
+  ["agg", "Job 2 reduce output", "STATE · DISTRICT|CROP|SEASON · years · mean · SD · CV · min · max."],
+  ["rank", "Job 3 output", "CROP|SEASON · rank · STATE · DISTRICT · mean yield · CV · years."]];
+let peekStage = "raw";
+function renderPeekTabs(){
+  $("peekTabs").innerHTML = STAGES.map(([id, name]) => `<button type="button" data-p="${id}" aria-pressed="${id === peekStage}">${name}</button>`).join("");
+  $("peekTabs").querySelectorAll("button").forEach(b => b.addEventListener("click", () => { peekStage = b.dataset.p; renderPeekTabs(); }));
+  renderPeek();
+}
+const f4 = x => typeof x === "number" ? (Number.isInteger(x) ? String(x) : x.toFixed(4)) : x;
+function renderPeek(){
+  const {j1, j2, j3, o} = RESULT, st = STAGES.find(s => s[0] === peekStage);
+  let lines = [];
+  if (peekStage === "raw") lines = RAW.slice(0, 12).map(r => r.join(","));
+  if (peekStage === "clean") lines = j1.out.slice(0, 12).map(r => r.map(f4).join("\t"));
+  if (peekStage === "map") lines = j2.peekMap.map(r => r.map(f4).join("\t"));
+  if (peekStage === "comb") lines = o.combiner ? j2.peekComb.map(r => r.map(f4).join("\t")) : ["The combiner is off for this run."];
+  if (peekStage === "redin") lines = j2.peekReduceIn.map(r => r.map(f4).join("\t"));
+  if (peekStage === "agg") lines = j2.out.slice(0, 12).map(a => [a.state, a.key, a.n, a.mean.toFixed(3), a.sd.toFixed(3), a.cv.toFixed(3), a.lo.toFixed(3), a.hi.toFixed(3)].join("\t"));
+  if (peekStage === "rank") lines = j3.slice(0, 12).map(r => [r.group, r.rank, r.state, r.district, r.mean.toFixed(3), r.cv.toFixed(3), r.n].join("\t"));
+  $("peekNote").textContent = st[2];
+  $("peek").textContent = lines.join("\n") || "(no records)";
+}
+function renderCropSelect(){
+  const groups = [...new Set(RESULT.j3.map(r => r.group))];
+  const sel = $("cropSel"), prev = sel.value;
+  sel.innerHTML = groups.map(g => `<option value="${esc(g)}">${esc(g.replace("|", " · "))}</option>`).join("");
+  if (groups.includes(prev)) sel.value = prev; else if (groups.includes("RICE|KHARIF")) sel.value = "RICE|KHARIF";
+  sel.disabled = !groups.length; $("search").disabled = false;
+  renderGroup();
+}
+$("cropSel").addEventListener("change", renderGroup);
+function renderGroup(){
+  const g = $("cropSel").value; if (!g){ $("chart1").innerHTML = $("chart2").innerHTML = '<p class="note">No crop and season has enough years. Lower “Minimum years”.</p>'; return; }
+  const [crop, season] = g.split("|"), minY = RESULT.o.minYears;
+  const pts = RESULT.j2.out.filter(a => { const [, c, s] = a.key.split("|"); return c === crop && s === season && a.n >= minY && a.mean > 0; })
+    .map(a => ({name:a.key.split("|")[0], state:a.state, mean:a.mean, cv:a.cv}));
+  const title = `${crop} · ${season}`;
+  $("c1title").textContent = `Top 10 districts by mean yield, ${title}`;
+  $("c2title").textContent = `Yield level against stability, ${title}`;
+  $("chart1").innerHTML = barChart(pts.slice().sort((a,b) => b.mean - a.mean).slice(0, 10));
+  $("chart2").innerHTML = scatter(pts);
+  const rows = RESULT.j3.filter(r => r.group === g);
+  $("rankTitle").textContent = `Least stable districts, ${title} (highest CV, at least ${minY} years)`;
+  $("rankTbl").innerHTML = `<table><thead><tr><th class="num">Rank</th><th>State</th><th>District</th><th class="num">Mean yield (t/ha)</th><th class="num">CV</th><th class="num">Years</th></tr></thead><tbody>${
+    rows.map(r => `<tr><td class="num">${r.rank}</td><td>${esc(r.state)}</td><td>${esc(r.district)}</td><td class="num">${r.mean.toFixed(3)}</td><td class="num">${r.cv.toFixed(3)}</td><td class="num">${r.n}</td></tr>`).join("")}</tbody></table>`;
+}
+const title = s => s.toLowerCase().replace(/\b\w/g, c => c.toUpperCase());
+function niceMax(v){ if (v <= 0) return 1; const p = Math.pow(10, Math.floor(Math.log10(v))), m = v / p; return (m <= 1 ? 1 : m <= 2 ? 2 : m <= 5 ? 5 : 10) * p; }
+function barChart(items){
+  if (!items.length) return '<p class="note">No districts with enough years.</p>';
+  const W = 560, rowH = 26, left = 190, right = 56, top = 10, H = top + items.length*rowH + 34, max = niceMax(Math.max(...items.map(d => d.mean)));
+  const X = v => left + v / max * (W - left - right), ticks = [0, max/2, max];
+  let s = `<svg class="chart" viewBox="0 0 ${W} ${H}" role="img" aria-label="Top districts by mean yield">`;
+  ticks.forEach(t => s += `<line x1="${X(t)}" x2="${X(t)}" y1="${top}" y2="${H-28}" stroke="var(--line)"/><text x="${X(t)}" y="${H-12}" font-size="11" text-anchor="middle">${+t.toFixed(2)}</text>`);
+  items.forEach((d, i) => { const y = top + i*rowH;
+    s += `<text x="${left-8}" y="${y+16}" font-size="12" text-anchor="end">${esc(title(d.name))} (${esc(title(d.state)).slice(0,14)})</text>`;
+    s += `<rect x="${left}" y="${y+4}" width="${Math.max(1, X(d.mean)-left)}" height="${rowH-9}" rx="3" fill="var(--accent)"/>`;
+    s += `<text x="${X(d.mean)+6}" y="${y+16}" font-size="11">${d.mean.toFixed(2)}</text>`; });
+  s += `<text x="${(left + W - right)/2}" y="${H-0}" font-size="11" text-anchor="middle">mean yield, tonnes per hectare</text></svg>`;
+  return s;
+}
+function median(a){ const b = a.slice().sort((x,y) => x-y), m = b.length >> 1; return b.length % 2 ? b[m] : (b[m-1] + b[m]) / 2; }
+function scatter(pts){
+  if (!pts.length) return '<p class="note">No districts with enough years.</p>';
+  const W = 560, H = 340, l = 52, r = 20, t = 14, b = 44;
+  const xmax = niceMax(Math.max(...pts.map(p => p.mean))), ymax = niceMax(Math.max(...pts.map(p => p.cv)));
+  const X = v => l + v / xmax * (W - l - r), Y = v => H - b - v / ymax * (H - t - b);
+  const mx = median(pts.map(p => p.mean)), my = median(pts.map(p => p.cv));
+  let s = `<svg class="chart" viewBox="0 0 ${W} ${H}" role="img" aria-label="Mean yield against coefficient of variation">`;
+  [0, .25, .5, .75, 1].forEach(f => { s += `<line x1="${l}" x2="${W-r}" y1="${Y(f*ymax)}" y2="${Y(f*ymax)}" stroke="var(--line)"/><text x="${l-6}" y="${Y(f*ymax)+4}" font-size="11" text-anchor="end">${+(f*ymax).toFixed(2)}</text>`;
+    s += `<text x="${X(f*xmax)}" y="${H-b+16}" font-size="11" text-anchor="middle">${+(f*xmax).toFixed(2)}</text>`; });
+  s += `<line x1="${X(mx)}" x2="${X(mx)}" y1="${t}" y2="${H-b}" stroke="var(--muted)" stroke-dasharray="4 4"/><line x1="${l}" x2="${W-r}" y1="${Y(my)}" y2="${Y(my)}" stroke="var(--muted)" stroke-dasharray="4 4"/>`;
+  pts.forEach(p => s += `<circle cx="${X(p.mean)}" cy="${Y(p.cv)}" r="4.5" fill="var(--accent)" fill-opacity=".75"><title>${esc(title(p.name))}, ${esc(title(p.state))}: mean ${p.mean.toFixed(2)}, CV ${p.cv.toFixed(3)}</title></circle>`);
+  pts.slice().sort((a,b) => b.cv - a.cv).slice(0, 4).forEach(p => s += `<text x="${Math.min(X(p.mean)+7, W-r-90)}" y="${Y(p.cv)-6}" font-size="11">${esc(title(p.name))}</text>`);
+  s += `<text x="${(l+W-r)/2}" y="${H-8}" font-size="11" text-anchor="middle">mean yield, tonnes per hectare</text>`;
+  s += `<text x="14" y="${(t+H-b)/2}" font-size="11" text-anchor="middle" transform="rotate(-90 14 ${(t+H-b)/2})">coefficient of variation</text></svg>`;
+  return s;
+}
+function renderAggTable(q){
+  q = q.trim().toUpperCase();
+  const rows = RESULT.j2.out.filter(a => !q || a.state.includes(q) || a.key.includes(q));
+  const shown = rows.slice(0, 500);
+  $("aggTbl").innerHTML = `<table><thead><tr><th>State</th><th>District</th><th>Crop</th><th>Season</th><th class="num">Years</th><th class="num">Mean (t/ha)</th><th class="num">SD</th><th class="num">CV</th><th class="num">Min</th><th class="num">Max</th></tr></thead><tbody>${
+    shown.map(a => { const [d, c, s] = a.key.split("|"); return `<tr><td>${esc(a.state)}</td><td>${esc(d)}</td><td>${esc(c)}</td><td>${esc(s)}</td><td class="num">${a.n}</td><td class="num">${a.mean.toFixed(3)}</td><td class="num">${a.sd.toFixed(3)}</td><td class="num">${a.cv.toFixed(3)}</td><td class="num">${a.lo.toFixed(3)}</td><td class="num">${a.hi.toFixed(3)}</td></tr>`; }).join("")
+  }</tbody></table>${rows.length > 500 ? `<p class="note" style="padding:8px 10px">Showing 500 of ${fmt(rows.length)} rows. Filter, or download agg.tsv for all.</p>` : ""}`;
+}
+$("search").addEventListener("input", e => RESULT && renderAggTable(e.target.value));
+
+// ---------- downloads (work when the file is opened locally) ----------
+function download(name, text){
+  const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([text], {type:"text/tab-separated-values"}));
+  a.download = name; document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 500);
+}
+const aggTSV = () => RESULT.j2.out.map(a => [a.state, a.key, a.n, a.mean.toFixed(3), a.sd.toFixed(3), a.cv.toFixed(3), a.lo.toFixed(3), a.hi.toFixed(3)].join("\t")).join("\n") + "\n";
+const rankTSV = () => RESULT.j3.map(r => [r.group, r.rank, r.state, r.district, r.mean.toFixed(3), r.cv.toFixed(3), r.n].join("\t")).join("\n") + "\n";
+const cleanTSV = () => RESULT.j1.out.map(r => [r[0], r[1], r[2], r[3], r[4], r[5].toFixed(2), r[6].toFixed(2), r[7].toFixed(4)].join("\t")).join("\n") + "\n";
+window.BDA025 = {aggTSV, rankTSV, cleanTSV};
+function enableDownloads(){ ["dlAgg","dlRank","dlClean"].forEach(id => $(id).disabled = false); }
+$("dlAgg").addEventListener("click", () => download("agg.tsv", aggTSV()));
+$("dlRank").addEventListener("click", () => download("rank.tsv", rankTSV()));
+$("dlClean").addEventListener("click", () => download("clean.tsv", cleanTSV()));
+
+// ---------- combiner experiment ----------
+$("btnCompare").addEventListener("click", () => {
+  if (!RAW) return;
+  const o = opts(), j1 = job1(RAW);
+  const on = job2(j1.out, {...o, combiner:true}), off = job2(j1.out, {...o, combiner:false});
+  const same = on.out.length === off.out.length && on.out.every((a, i) => a.key === off.out[i].key && a.n === off.out[i].n && Math.abs(a.mean - off.out[i].mean) < 1e-9);
+  const pct = (a, b) => b ? ((1 - a / b) * 100).toFixed(1) + "% less" : "–";
+  $("cmpTbl").innerHTML = `<table><thead><tr><th>Counter</th><th class="num">Combiner on</th><th class="num">Combiner off</th><th class="num">Change</th></tr></thead><tbody>
+    <tr><td>Map output records</td><td class="num">${fmt(on.mapOut)}</td><td class="num">${fmt(off.mapOut)}</td><td class="num">same</td></tr>
+    <tr><td>Combine output records</td><td class="num">${fmt(on.combOut)}</td><td class="num">0</td><td class="num">–</td></tr>
+    <tr><td>Records shuffled to reducers</td><td class="num">${fmt(on.shuffleRecs)}</td><td class="num">${fmt(off.shuffleRecs)}</td><td class="num">${pct(on.shuffleRecs, off.shuffleRecs)}</td></tr>
+    <tr><td>Reduce shuffle bytes</td><td class="num">${fmt(on.shuffleBytes)}</td><td class="num">${fmt(off.shuffleBytes)}</td><td class="num">${pct(on.shuffleBytes, off.shuffleBytes)}</td></tr>
+    <tr><td>Reduce output records</td><td class="num">${fmt(on.out.length)}</td><td class="num">${fmt(off.out.length)}</td><td class="num">${same ? "identical results" : "DIFFERENT: check the combiner"}</td></tr>
+  </tbody></table><p class="note" style="padding:8px 10px">${o.splits} map tasks, ${o.reducers} reduce tasks. More map tasks give the combiner less to merge in each split, so the saving shrinks.</p>`;
+});
+</script>
 </body>
 </html>
-
 
 
 
